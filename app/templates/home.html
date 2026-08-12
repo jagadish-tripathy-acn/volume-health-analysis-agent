@@ -45,6 +45,14 @@
                 <div class="kpi-sub">below 60%</div>
             </div>
         </div>
+        <div class="kpi-card">
+            <div class="kpi-icon kpi-icon-muted">&#128268;</div>
+            <div class="kpi-body">
+                <div class="kpi-label">Unreachable</div>
+                <div id="kpi-unreachable" class="kpi-value kpi-muted">—</div>
+                <div class="kpi-sub">connection failed</div>
+            </div>
+        </div>
     </div>
 
     <!-- ===== AI AGENT SUMMARY ===== -->
@@ -73,15 +81,16 @@
     <!-- ===== ROW 1: TC Volume · Most Used · Available Drives ===== -->
     <div class="cards-row" style="grid-template-columns: 1fr 1fr">
 
-        <!-- Active TC Volume -->
+        <!-- Active TC Volume (selected server) -->
         <div id="tc-volume-card" class="card">
             <div class="card-header">
                 <span class="card-icon">&#128191;</span>
                 <span class="card-title">Active TC Volume</span>
-                <span class="sect-badge sb-blue" style="margin-left:auto">Teamcenter</span>
+                <span class="sect-badge sb-blue" style="margin-left:auto" id="tc-vol-server-badge">Teamcenter</span>
             </div>
             <div class="card-body">
                 <div id="tc-vol-name" class="drive-name-heading">—</div>
+                <div id="tc-vol-path" class="drive-path-hint"></div>
                 <div id="tc-vol-stats" class="stats-grid" style="display:none">
                     <div class="stat-cell"><div class="stat-label">Used</div><div id="tc-vol-used"  class="stat-value"></div></div>
                     <div class="stat-cell"><div class="stat-label">Total</div><div id="tc-vol-total" class="stat-value"></div></div>
@@ -92,6 +101,11 @@
                     <div id="tc-vol-bar" class="progress-fill"></div>
                 </div>
                 <div id="tc-vol-badge" style="text-align:center"></div>
+                <div class="tc-switch-actions" id="tc-switch-actions" style="display:none">
+                    <label class="tc-switch-label" for="tc-switch-target">Switch to</label>
+                    <select id="tc-switch-target" class="tc-switch-select"></select>
+                    <button class="btn-switch-volume" id="btn-switch-volume" onclick="runVolumeSwitch()">Switch Volume</button>
+                </div>
             </div>
         </div>
 
@@ -113,12 +127,12 @@
     <!-- ===== ROW 2: All Drives + Donut ===== -->
     <div class="cards-row" style="grid-template-columns: 1fr 300px">
 
-        <!-- All Drives Overview -->
+        <!-- All Volumes Overview (always shows every server) -->
         <div class="card">
             <div class="card-header">
                 <span class="card-icon">&#128421;</span>
-                <span class="card-title">All Drives Overview</span>
-                <span class="sect-badge sb-purple" style="margin-left:auto">Drive Inventory</span>
+                <span class="card-title">All Volumes Overview</span>
+                <span class="sect-badge sb-purple" style="margin-left:auto">All Servers</span>
             </div>
             <div class="card-body" id="all-drives-body"></div>
         </div>
@@ -164,8 +178,12 @@
 
                 <!-- Total row -->
                 <div class="util-total-row">
-                    <span class="util-total-label">Total drives scanned</span>
+                    <span class="util-total-label">Volumes in view</span>
                     <span class="util-total-val" id="util-total">—</span>
+                </div>
+                <div class="util-total-row" style="margin-top:6px">
+                    <span class="util-total-label">Unreachable</span>
+                    <span class="util-total-val" id="util-unreachable">—</span>
                 </div>
 
             </div>

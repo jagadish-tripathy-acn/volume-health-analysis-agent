@@ -1,3 +1,4 @@
-Drive | Total (GB) | Used (GB) | % Usage | Free (GB) | Filesystem | Mountpoint
-------------------------------------------------------------------------------
-DefaultVolume | 235.48G | 99.61G | 42.3% | 135.87G | NTFS | C:\Jagadish\volumes\DefaultVolume
+Server | Drive | Total (GB) | Used (GB) | % Usage | Free (GB) | Filesystem | Mountpoint | Reachable
+---------------------------------------------------------------------------------------------------
+LAB2 | DefaultVolume | 471.56G | 199.02G | 42.2% | 272.54G | NTFS | C:\Jagadish\volumes\DefaultVolume | yes
+LAB1 | DefaultVolume | — | — | — | — | — | \\ip-10-30-1-11.ec2.internal\d$\PLM\Siemens\Teamcenter2506\volumes\DefaultVolume | no

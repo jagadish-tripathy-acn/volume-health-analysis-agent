@@ -185,7 +185,15 @@ class VolumeHealthGraph:
                 }
             cvd.write_report(rows)
             cvd.append_history(rows)
-            active = cvd.run_find_volume_exe() or "UNKNOWN"
+            # --- ROLLBACK: uncomment exe call and comment the new block below ---
+            # active = cvd.run_find_volume_exe() or "UNKNOWN"
+            results = cvd.run_find_active_volumes(rows=rows) or []
+            if results:
+                active = ", ".join(
+                    f"{r['server']}={r['volume']}" for r in results
+                )
+            else:
+                active = "UNKNOWN"
 
             return {
                 "is_valid": True,
@@ -263,15 +271,29 @@ class VolumeHealthGraph:
 
         drives_lines = []
         for d in drives:
-            pct = d.get("percent", 0)
-            status = "CRITICAL" if pct >= 90 else ("MODERATE" if pct >= 60 else "HEALTHY")
+            pct = d.get("percent")
+            if not d.get("reachable", True) or pct is None:
+                status = "UNREACHABLE"
+                pct_txt = "N/A"
+            else:
+                status = "CRITICAL" if pct >= 90 else ("MODERATE" if pct >= 60 else "HEALTHY")
+                pct_txt = f"{pct:.1f}%"
             drives_lines.append(
-                f"  {d.get('name')}  {pct:.1f}%  [{status}]  {d.get('mountpoint')}"
+                f"  {d.get('server', '?')}/{d.get('name')}  {pct_txt}  [{status}]  {d.get('mountpoint')}"
             )
 
-        active_drive = next((d for d in drives if d["name"] == active), None)
+        # active may be "LAB2=DefaultVolume, LAB1=UNKNOWN" — match first reachable name
+        active_names = [
+            part.split("=", 1)[-1].strip()
+            for part in str(active).split(",")
+            if part.strip()
+        ]
+        active_drive = next(
+            (d for d in drives if d.get("name") in active_names and d.get("reachable", True)),
+            None,
+        )
         active_pct = active_drive["percent"] if active_drive else None
-        if active_pct is None:
+        if active_drive is None or active_pct is None:
             active_status = "UNKNOWN"
         elif active_pct >= 90:
             active_status = "CRITICAL"
@@ -301,12 +323,17 @@ class VolumeHealthGraph:
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def _build_user_prompt(self, drives: list, active_volume: str, history_analysis: str) -> str:
-        lines = [f"Active TC volume: {active_volume}", "", "DRIVE DISK USAGE:"]
+        lines = [f"Active TC volume(s): {active_volume}", "", "DRIVE DISK USAGE:"]
         for d in drives:
-            pct = d.get("percent", 0)
-            status = "CRITICAL" if pct >= 90 else ("MODERATE" if pct >= 60 else "HEALTHY")
+            pct = d.get("percent")
+            if not d.get("reachable", True) or pct is None:
+                status = "UNREACHABLE"
+                pct_txt = "N/A"
+            else:
+                status = "CRITICAL" if pct >= 90 else ("MODERATE" if pct >= 60 else "HEALTHY")
+                pct_txt = f"{pct:.1f}%"
             lines.append(
-                f"  {d.get('name')}  {pct:.1f}%  [{status}]"
+                f"  {d.get('server', '?')}/{d.get('name')}  {pct_txt}  [{status}]"
                 f"  used={d.get('used_gb')}  free={d.get('free_gb')}  total={d.get('total_gb')}"
                 f"  mount={d.get('mountpoint')}  fs={d.get('fstype')}"
             )

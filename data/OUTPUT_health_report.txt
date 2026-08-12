@@ -1,22 +1,33 @@
 ======================================================================
      VOLUME HEALTH ANALYSIS REPORT
-     Generated : 28-Jul-2026 08:33 PM
+     Generated : 12-Aug-2026 10:51 AM
 ======================================================================
 
-  Total Drives Scanned : 1
+  Total Volumes Scanned : 2
   Critical (>= 90%)    : 0
   Moderate (60-89%) : 0
   Healthy  (<  60%)    : 1
+  Unreachable            : 1
 
-  Active TC Volume     : DefaultVolume
-  Volume Switch        : [OK] Current volume 'DefaultVolume' is at 42.3% — no switch needed.
+  Active TC Volume     : LAB2 -> DefaultVolume
+  Active TC Volume     : LAB1 -> UNKNOWN
+  Volume Switch        : [OK] Current volume 'DefaultVolume' (LAB2) is at 42.2% — no switch needed.
 
 ======================================================================
 
   [OK] HEALTHY DRIVES
 
+  Server    : LAB2
   Drive     : DefaultVolume  (C:\Jagadish\volumes\DefaultVolume) <-- ACTIVE TC VOLUME
-  Usage     : 42.3%   Used: 99.61G   Total: 235.48G   Free: 135.87G
+  Usage     : 42.2%   Used: 199.02G   Total: 471.56G   Free: 272.54G
+  Status    : HEALTHY
+
+
+  [x] UNREACHABLE VOLUMES
+
+  Server    : LAB1
+  Drive     : DefaultVolume  (\\ip-10-30-1-11.ec2.internal\d$\PLM\Siemens\Teamcenter2506\volumes\DefaultVolume) <-- ACTIVE TC VOLUME
+  Status    : UNREACHABLE — path present in config but not accessible.
 
 ======================================================================
   END OF REPORT

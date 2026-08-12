@@ -95,7 +95,39 @@ body {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
+}
+.server-selector-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.server-select-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+}
+.server-select {
+  appearance: none;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hi);
+  border-radius: 7px;
+  padding: 6px 28px 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-width: 110px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%238b92a9' d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.server-select:hover,
+.server-select:focus {
+  border-color: var(--purple);
+  outline: none;
 }
 .last-update {
   font-size: 0.73rem;
@@ -164,9 +196,15 @@ body {
    ============================================================ */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14px;
   margin-bottom: 24px;
+}
+@media (max-width: 1100px) {
+  .kpi-strip { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 700px) {
+  .kpi-strip { grid-template-columns: repeat(2, 1fr); }
 }
 
 .kpi-card {
@@ -195,6 +233,7 @@ body {
 .kpi-icon-green  { background: rgba(34,197,94,0.12); }
 .kpi-icon-amber  { background: rgba(245,158,11,0.12); }
 .kpi-icon-red    { background: rgba(239,68,68,0.12); }
+.kpi-icon-muted  { background: rgba(75,82,104,0.25); }
 
 .kpi-body { flex: 1; min-width: 0; }
 .kpi-label {
@@ -215,6 +254,7 @@ body {
 .kpi-value.kpi-amber  { color: var(--amber); }
 .kpi-value.kpi-green  { color: var(--green); }
 .kpi-value.kpi-purple { color: var(--purple); }
+.kpi-value.kpi-muted  { color: var(--text-secondary); }
 
 .kpi-sub {
   font-size: 0.68rem;
@@ -324,9 +364,10 @@ body {
   border-radius: 20px;
   transition: width 0.7s cubic-bezier(.4,0,.2,1);
 }
-.fill-healthy  { background: linear-gradient(90deg, #16a34a, #22c55e); }
-.fill-moderate { background: linear-gradient(90deg, #d97706, #f59e0b); }
-.fill-critical { background: linear-gradient(90deg, #dc2626, #ef4444); }
+.fill-healthy     { background: linear-gradient(90deg, #16a34a, #22c55e); }
+.fill-moderate    { background: linear-gradient(90deg, #d97706, #f59e0b); }
+.fill-critical    { background: linear-gradient(90deg, #dc2626, #ef4444); }
+.fill-unreachable { background: linear-gradient(90deg, #3d4460, #4b5268); }
 
 /* Status pill */
 .status-pill {
@@ -336,10 +377,62 @@ body {
   font-size: 0.73rem;
   font-weight: 700;
 }
-.pill-healthy  { background: rgba(34,197,94,0.15);  color: var(--green); border: 1px solid rgba(34,197,94,0.3); }
-.pill-moderate { background: rgba(245,158,11,0.15); color: var(--amber); border: 1px solid rgba(245,158,11,0.3); }
-.pill-critical { background: rgba(239,68,68,0.15);  color: var(--red);   border: 1px solid rgba(239,68,68,0.3); }
-.pill-unknown  { background: rgba(139,146,169,0.15);color: var(--text-secondary); border: 1px solid var(--border); }
+.pill-healthy     { background: rgba(34,197,94,0.15);  color: var(--green); border: 1px solid rgba(34,197,94,0.3); }
+.pill-moderate    { background: rgba(245,158,11,0.15); color: var(--amber); border: 1px solid rgba(245,158,11,0.3); }
+.pill-critical    { background: rgba(239,68,68,0.15);  color: var(--red);   border: 1px solid rgba(239,68,68,0.3); }
+.pill-unreachable { background: rgba(75,82,104,0.25);  color: var(--text-secondary); border: 1px solid var(--border-hi); }
+.pill-unknown     { background: rgba(139,146,169,0.15);color: var(--text-secondary); border: 1px solid var(--border); }
+
+.drive-path-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin: -4px 0 12px;
+  word-break: break-all;
+  line-height: 1.35;
+}
+
+.tc-switch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.tc-switch-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.tc-switch-select {
+  flex: 1;
+  min-width: 160px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+.btn-switch-volume {
+  background: rgba(245,158,11,0.15);
+  color: var(--amber);
+  border: 1px solid rgba(245,158,11,0.35);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-switch-volume:hover:not(:disabled) {
+  background: rgba(245,158,11,0.28);
+}
+.btn-switch-volume:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 /* ============================================================
    AVAILABLE DRIVES LIST
@@ -427,7 +520,8 @@ body {
 }
 .pct-healthy  { color: var(--green); }
 .pct-moderate { color: var(--amber); }
-.pct-critical { color: var(--red); }
+.pct-critical    { color: var(--red); }
+.pct-unreachable { color: var(--text-muted); }
 
 .drive-tile-meta {
   display: flex;
@@ -435,6 +529,10 @@ body {
   font-size: 0.68rem;
   color: var(--text-secondary);
   margin-top: 6px;
+}
+.unreachable-note {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 /* TC Active badge */
@@ -450,11 +548,25 @@ body {
   letter-spacing: 0.3px;
   white-space: nowrap;
 }
+.server-badge {
+  display: inline-block;
+  background: rgba(124,92,252,0.18);
+  color: #a78bfa;
+  border: 1px solid rgba(124,92,252,0.3);
+  font-size: 0.60rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.3px;
+  margin-right: 4px;
+  white-space: nowrap;
+}
 
 /* tile border accent */
-.tile-accent-healthy  { border-left: 3px solid var(--green) !important; }
-.tile-accent-moderate { border-left: 3px solid var(--amber) !important; }
-.tile-accent-critical { border-left: 3px solid var(--red)   !important; }
+.tile-accent-healthy     { border-left: 3px solid var(--green) !important; }
+.tile-accent-moderate    { border-left: 3px solid var(--amber) !important; }
+.tile-accent-critical    { border-left: 3px solid var(--red)   !important; }
+.tile-accent-unreachable { border-left: 3px solid var(--text-muted) !important; opacity: 0.85; }
 
 /* ============================================================
    UTILIZATION SPLIT

@@ -1,14 +1,16 @@
 """
 Step 1 of Volume Health Analysis Agent.
 
-- Reads volume directory paths from volume_path_list.txt
+- Reads server|path entries from volume_path_list.txt
 - For each path:
-    used_gb  = recursive size of that directory
-    total_gb = total capacity of the drive the directory lives on
-    free_gb  = total_gb - used_gb   (how much of the drive remains for this volume)
-    percent  = used_gb / total_gb * 100
+    used_gb  = used space on the host drive (local or UNC share root)
+    total_gb = total capacity of the host drive
+    free_gb  = free space on the host drive
+    percent  = host drive usage %
+    reachable = False when the path/share cannot be accessed
 - Writes results to VOLUME_USAGE_REPORT.txt and appends to output_usage_history.txt
-- Invokes Find_Volume_InUse.exe to discover the currently active TC volume
+- Discovers active TC volume per server via find_active_volume.py
+  (Find_Volume_InUse.exe call is kept commented for easy rollback)
 """
 import os
 import subprocess
@@ -40,71 +42,117 @@ def bytes_to_gb(b):
 # ---- Volume path list -------------------------------------------------------
 
 def load_volume_paths():
-    """Return list of volume directory paths from volume_path_list.txt."""
+    """
+    Return list of {server, path} from volume_path_list.txt.
+    Supports:
+      SERVER|PATH   (preferred)
+      PATH          (legacy → server defaults to LAB2)
+    """
     if not os.path.exists(PATH_LIST_FILE):
         raise FileNotFoundError(
             f"volume_path_list.txt not found at: {PATH_LIST_FILE}"
         )
-    paths = []
+    entries = []
     with open(PATH_LIST_FILE, "r", encoding="utf-8") as f:
         for line in f:
             p = line.strip()
-            if p and not p.startswith("#"):
-                paths.append(p)
-    return paths
+            if not p or p.startswith("#"):
+                continue
+            if "|" in p:
+                server, path = p.split("|", 1)
+                server, path = server.strip(), path.strip()
+            else:
+                server, path = "LAB2", p
+            if server and path:
+                entries.append({"server": server, "path": path})
+    return entries
 
-
-# ---- Directory size ---------------------------------------------------------
 
 # ---- Drive root for a path --------------------------------------------------
 
 def _drive_root(path):
     """
-    Return the drive root for a path.
-    Windows: C:\Jagadish\volumes\DefaultVolume  →  C:\
-    POSIX:   /mnt/tc/volumes/DefaultVolume      →  /
+    Return the drive / UNC share root for a path.
+    Windows local : C:\\Jagadish\\volumes\\DefaultVolume  →  C:\\
+    Windows UNC   : \\\\server\\d$\\PLM\\...              →  \\\\server\\d$
+    POSIX         : /mnt/tc/volumes/DefaultVolume         →  /
     """
-    return os.path.splitdrive(os.path.abspath(path))[0] + os.sep
+    abs_path = os.path.abspath(path)
+    drive, _ = os.path.splitdrive(abs_path)
+    if drive:
+        # UNC share root has no trailing slash from splitdrive
+        if drive.startswith("\\\\") or drive.startswith("//"):
+            return drive
+        return drive + os.sep
+    return os.sep
+
+
+def _unreachable_row(server, vol_path, name):
+    return {
+        "server":     server,
+        "name":       name,
+        "device":     _drive_root(vol_path) if vol_path else "",
+        "mountpoint": vol_path,
+        "fstype":     "",
+        "total_gb":   None,
+        "used_gb":    None,
+        "free_gb":    None,
+        "percent":    None,
+        "reachable":  False,
+    }
 
 
 # ---- Collect volume data ----------------------------------------------------
 
 def collect_drives():
     """
-    For each path in volume_path_list.txt:
-      name     = folder basename  (e.g. DefaultVolume)
-      used_gb  = used space on the host drive  (e.g. C:\)
-      total_gb = total capacity of the host drive
-      free_gb  = free space on the host drive
-      percent  = host drive usage %
-    The folder name is used as the volume identifier throughout the pipeline.
+    For each SERVER|PATH in volume_path_list.txt collect host-drive stats.
+    Unreachable paths are still returned with reachable=False so the
+    dashboard can show them as present-but-unreachable.
     """
-    paths = load_volume_paths()
-    rows  = []
+    entries = load_volume_paths()
+    rows    = []
 
-    for vol_path in paths:
-        vol_path   = os.path.normpath(vol_path)
-        name       = os.path.basename(vol_path)
+    for entry in entries:
+        server     = entry["server"]
+        vol_path   = os.path.normpath(entry["path"])
+        name       = os.path.basename(vol_path.rstrip("\\/")) or vol_path
         drive_root = _drive_root(vol_path)
+
+        # Probe path existence first (especially important for UNC)
+        try:
+            path_ok = os.path.isdir(vol_path) or os.path.exists(drive_root)
+        except OSError as e:
+            print(f"[WARN] {server}: cannot access {vol_path}: {e}")
+            rows.append(_unreachable_row(server, vol_path, name))
+            continue
+
+        if not path_ok:
+            print(f"[WARN] {server}: path unreachable — {vol_path}")
+            rows.append(_unreachable_row(server, vol_path, name))
+            continue
 
         try:
             disk = psutil.disk_usage(drive_root)
         except (OSError, PermissionError) as e:
-            print(f"[WARN] Could not read drive stats for {drive_root}: {e}")
+            print(f"[WARN] {server}: could not read drive stats for {drive_root}: {e}")
+            rows.append(_unreachable_row(server, vol_path, name))
             continue
 
-        # Derive fstype from partition list
         fstype = ""
         try:
-            for part in psutil.disk_partitions(all=False):
+            for part in psutil.disk_partitions(all=True):
                 p_root = _drive_root(part.mountpoint or part.device)
                 if os.path.normcase(p_root) == os.path.normcase(drive_root):
                     fstype = part.fstype
                     break
         except Exception:
             pass
+        if not fstype and (drive_root.startswith("\\\\") or drive_root.startswith("//")):
+            fstype = "UNC"
 
         rows.append({
+            "server":     server,
             "name":       name,
             "device":     drive_root,
             "mountpoint": vol_path,
@@ -113,24 +161,39 @@ def collect_drives():
             "used_gb":    bytes_to_gb(disk.used),
             "free_gb":    bytes_to_gb(disk.free),
             "percent":    round(disk.percent, 2),
+            "reachable":  True,
         })
 
-        print(f"[OK] {name}: {disk.percent}% used  ({bytes_to_gb(disk.used)}G / {bytes_to_gb(disk.total)}G)  drive: {drive_root}")
+        print(
+            f"[OK] {server}/{name}: {disk.percent}% used  "
+            f"({bytes_to_gb(disk.used)}G / {bytes_to_gb(disk.total)}G)  "
+            f"drive: {drive_root}"
+        )
 
     return rows
 
 
 def write_report(rows):
-    header1 = "Drive | Total (GB) | Used (GB) | % Usage | Free (GB) | Filesystem | Mountpoint"
+    header1 = (
+        "Server | Drive | Total (GB) | Used (GB) | % Usage | Free (GB) | "
+        "Filesystem | Mountpoint | Reachable"
+    )
     header2 = "-" * len(header1)
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write(header1 + "\n")
         f.write(header2 + "\n")
         for r in rows:
-            f.write(
-                f"{r['name']} | {r['total_gb']}G | {r['used_gb']}G | "
-                f"{r['percent']}% | {r['free_gb']}G | {r['fstype']} | {r['mountpoint']}\n"
-            )
+            if r.get("reachable", True) and r.get("percent") is not None:
+                f.write(
+                    f"{r['server']} | {r['name']} | {r['total_gb']}G | {r['used_gb']}G | "
+                    f"{r['percent']}% | {r['free_gb']}G | {r['fstype']} | "
+                    f"{r['mountpoint']} | yes\n"
+                )
+            else:
+                f.write(
+                    f"{r['server']} | {r['name']} | — | — | — | — | — | "
+                    f"{r['mountpoint']} | no\n"
+                )
     print(f"[OK] Volume report written: {REPORT_FILE}")
 
 
@@ -138,13 +201,21 @@ def append_history(rows):
     ts = time.strftime("%d-%b-%Y %H:%M")
     with open(HISTORY_FILE, "a", encoding="utf-8") as f:
         for r in rows:
-            f.write(f"{ts}|{r['name']}|{r['percent']}%\n")
+            if not r.get("reachable", True) or r.get("percent") is None:
+                continue
+            # Key includes server so LAB1/LAB2 series stay distinct
+            label = f"{r['server']}/{r['name']}"
+            f.write(f"{ts}|{label}|{r['percent']}%\n")
     print(f"[OK] History updated: {HISTORY_FILE}")
 
 
 # ---- Teamcenter active-volume discovery ------------------------------------
 
 def run_find_volume_exe():
+    """
+    LEGACY: Find_Volume_InUse.exe discovery (single-host).
+    Kept for rollback — comment/uncomment the call sites below to switch.
+    """
     cfg          = _load_config()
     exe_path     = cfg.get("paths", "find_volume_exe",    fallback="")
     exe_output   = cfg.get("paths", "find_volume_output", fallback="")
@@ -192,6 +263,12 @@ def _write_current_volume(name):
         f.write(name + "\n")
 
 
+def run_find_active_volumes(rows=None):
+    """Multi-server active volume discovery (new)."""
+    from find_active_volume import run_find_active_volumes as _run
+    return _run(rows=rows)
+
+
 # ---- Entry point -----------------------------------------------------------
 
 if __name__ == "__main__":
@@ -216,4 +293,6 @@ if __name__ == "__main__":
     print("=" * 60)
     print("  Step 1b: Discovering active Teamcenter volume")
     print("=" * 60)
-    run_find_volume_exe()
+    # --- ROLLBACK: uncomment the next line and comment the new call below ---
+    # run_find_volume_exe()
+    run_find_active_volumes(rows=rows)

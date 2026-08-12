@@ -2,18 +2,40 @@
    Volume Health Analysis Agent — Dashboard Script
    ============================================================ */
 
+const _dashState = {
+    server: localStorage.getItem('vha_selected_server') || '',
+    servers: [],
+};
+
+function selectedServer() {
+    return _dashState.server || '';
+}
+
+function withServer(url) {
+    const s = selectedServer();
+    if (!s) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return url + sep + 'server=' + encodeURIComponent(s);
+}
+
 async function initDashboard() {
     // Collect fresh volume data first, then render all widgets
     await collectVolumeData();
+    await loadServerSelector();
+    loadSelectedViews();
+    // All-servers inventory (not filtered)
+    loadAllDrives();
+    loadAgentSummary();
+    loadSwitchLog();
+    loadSwitchHistory();
+}
+
+function loadSelectedViews() {
     loadLastUpdate();
     loadAlertBanner();
     loadKpiStrip();
-    loadAgentSummary();
     loadCurrentVolume();
     loadAvailableDrives();
-    loadAllDrives();
-    loadSwitchLog();
-    loadSwitchHistory();
     loadUsageTrend();
 }
 
@@ -25,8 +47,37 @@ async function collectVolumeData() {
     }
 }
 
+async function loadServerSelector() {
+    const sel = document.getElementById('server-select');
+    if (!sel) return;
+    try {
+        const d = await fetch('/get_servers').then(r => r.json());
+        _dashState.servers = d.servers || [];
+        if (!_dashState.server || !_dashState.servers.includes(_dashState.server)) {
+            _dashState.server = d.default || _dashState.servers[0] || '';
+        }
+        sel.innerHTML = _dashState.servers.map(s =>
+            `<option value="${s}" ${_dashState.server === s ? 'selected' : ''}>${s}</option>`
+        ).join('');
+        localStorage.setItem('vha_selected_server', _dashState.server);
+    } catch (e) {
+        console.warn('Failed to load servers:', e);
+        sel.innerHTML = '<option value="LAB2">LAB2</option><option value="LAB1">LAB1</option>';
+        _dashState.server = _dashState.server || 'LAB2';
+    }
+}
+
+function onServerChange() {
+    const sel = document.getElementById('server-select');
+    if (!sel) return;
+    _dashState.server = sel.value;
+    localStorage.setItem('vha_selected_server', _dashState.server);
+    loadSelectedViews();
+}
+
 /* ---- Classify -------------------------------------------- */
 function classify(pct) {
+    if (pct === null || pct === undefined || Number.isNaN(pct)) return 'unreachable';
     if (pct >= 90) return 'critical';
     if (pct >= 60) return 'moderate';
     return 'healthy';
@@ -36,7 +87,13 @@ function accentClass(s){ return 'tile-accent-' + s; }
 function pctClass(s)   { return 'pct-' + s; }
 function pillClass(s)  { return 'pill-' + s; }
 function statusPill(s) {
-    const labels = { critical:'Critical — Action Required', moderate:'Moderate Usage', healthy:'Healthy', unknown:'Status Unknown' };
+    const labels = {
+        critical: 'Critical — Action Required',
+        moderate: 'Moderate Usage',
+        healthy: 'Healthy',
+        unreachable: 'Unreachable',
+        unknown: 'Status Unknown',
+    };
     return `<span class="status-pill ${pillClass(s)}">${labels[s] || s}</span>`;
 }
 
@@ -284,9 +341,12 @@ async function loadLastUpdate() {
 
 /* ---- Alert Banner ---------------------------------------- */
 async function loadAlertBanner() {
-    const d = await fetch('/get_alert_message').then(r => r.json());
     const banner = document.getElementById('alert-banner');
-    if (!banner || !d.message) return;
+    if (!banner) return;
+    banner.classList.add('hidden');
+    banner.className = 'alert-banner hidden';
+    const d = await fetch(withServer('/get_alert_message')).then(r => r.json());
+    if (!d.message) return;
     const icon = d.type === 'switch' ? '&#128260;' : '&#9888;&#65039;';
     banner.innerHTML = icon + '&nbsp; ' + d.message;
     banner.classList.remove('hidden');
@@ -295,20 +355,21 @@ async function loadAlertBanner() {
 
 /* ---- KPI Strip + Donut ----------------------------------- */
 async function loadKpiStrip() {
-    const d     = await fetch('/get_drive_category_counts').then(r => r.json());
-    const total = d.high + d.moderate + d.healthy;
+    const d     = await fetch(withServer('/get_drive_category_counts')).then(r => r.json());
+    const total = d.high + d.moderate + d.healthy + (d.unreachable || 0);
 
-    _setText('kpi-total',    total);
-    _setText('kpi-critical', d.high);
-    _setText('kpi-moderate', d.moderate);
-    _setText('kpi-healthy',  d.healthy);
+    _setText('kpi-total',       total);
+    _setText('kpi-critical',    d.high);
+    _setText('kpi-moderate',    d.moderate);
+    _setText('kpi-healthy',     d.healthy);
+    _setText('kpi-unreachable', d.unreachable || 0);
 
-    _drawUtilSplit(d.high, d.moderate, d.healthy, total);
+    _drawUtilSplit(d.high, d.moderate, d.healthy, total, d.unreachable || 0);
 }
 
-function _drawUtilSplit(high, moderate, healthy, total) {
-    // Stacked bar segments
-    const pctOf = n => total > 0 ? ((n / total) * 100).toFixed(1) : 0;
+function _drawUtilSplit(high, moderate, healthy, total, unreachable) {
+    const reachableTotal = high + moderate + healthy;
+    const pctOf = n => reachableTotal > 0 ? ((n / reachableTotal) * 100).toFixed(1) : 0;
 
     const segs = [
         { id: 'useg-critical', val: high,     pct: pctOf(high) },
@@ -319,11 +380,10 @@ function _drawUtilSplit(high, moderate, healthy, total) {
     segs.forEach(s => {
         const el = document.getElementById(s.id);
         if (!el) return;
-        el.style.width = (total > 0 ? s.pct : 0) + '%';
-        el.title = `${s.val} drives (${s.pct}%)`;
+        el.style.width = (reachableTotal > 0 ? s.pct : 0) + '%';
+        el.title = `${s.val} volumes (${s.pct}%)`;
     });
 
-    // Tick labels under bar
     const ticks = document.getElementById('util-bar-ticks');
     if (ticks) {
         ticks.innerHTML = segs
@@ -332,7 +392,6 @@ function _drawUtilSplit(high, moderate, healthy, total) {
             .join('');
     }
 
-    // Metric tiles
     [
         { numId: 'um-critical', pctId: 'ump-critical', val: high,     pct: pctOf(high) },
         { numId: 'um-moderate', pctId: 'ump-moderate', val: moderate, pct: pctOf(moderate) },
@@ -343,15 +402,28 @@ function _drawUtilSplit(high, moderate, healthy, total) {
     });
 
     _setText('util-total', total);
+    _setText('util-unreachable', unreachable);
 }
 
 /* ---- Active TC Volume ------------------------------------ */
 async function loadCurrentVolume() {
-    const d    = await fetch('/get_current_volume').then(r => r.json());
+    const d    = await fetch(withServer('/get_current_volume')).then(r => r.json());
     const card = document.getElementById('tc-volume-card');
-    _setText('tc-vol-name', d.name);
+    const badge = document.getElementById('tc-vol-server-badge');
+    if (badge) badge.textContent = d.server || selectedServer() || 'Teamcenter';
 
-    if (d.found && d.percent !== null) {
+    _setText('tc-vol-name', d.name || 'UNKNOWN');
+    const pathEl = document.getElementById('tc-vol-path');
+    if (pathEl) pathEl.textContent = d.mountpoint || '';
+
+    const stats = document.getElementById('tc-vol-stats');
+    const barWrap = document.getElementById('tc-vol-bar-wrap');
+    const actions = document.getElementById('tc-switch-actions');
+    if (stats) stats.style.display = 'none';
+    if (barWrap) barWrap.style.display = 'none';
+    if (actions) actions.style.display = 'none';
+
+    if (d.found && d.percent !== null && d.percent !== undefined) {
         const s = d.status || classify(d.percent);
         _setText('tc-vol-used',  d.used_gb);
         _setText('tc-vol-total', d.total_gb);
@@ -361,14 +433,89 @@ async function loadCurrentVolume() {
         _show('tc-vol-bar-wrap');
 
         const bar = document.getElementById('tc-vol-bar');
-        bar.style.width = d.percent + '%';
-        bar.className = 'progress-fill ' + fillClass(s);
+        if (bar) {
+            bar.style.width = d.percent + '%';
+            bar.className = 'progress-fill ' + fillClass(s);
+        }
 
-        document.getElementById('tc-vol-badge').innerHTML = statusPill(s);
+        const badgeEl = document.getElementById('tc-vol-badge');
+        if (badgeEl) badgeEl.innerHTML = statusPill(s);
         if (card) card.style.borderTopColor = _statusColor(s);
+
+        await _populateSwitchTargets(d.name);
     } else {
-        document.getElementById('tc-vol-badge').innerHTML =
-            `<span style="font-size:0.75rem;color:var(--text-muted)">Volume not visible in local drives — TC-managed network volume</span>`;
+        const badgeEl = document.getElementById('tc-vol-badge');
+        if (badgeEl) {
+            badgeEl.innerHTML = statusPill('unreachable');
+        }
+        if (card) card.style.borderTopColor = 'var(--text-muted)';
+    }
+}
+
+async function _populateSwitchTargets(currentName) {
+    const actions = document.getElementById('tc-switch-actions');
+    const select  = document.getElementById('tc-switch-target');
+    if (!actions || !select) return;
+
+    const all = await fetch('/get_all_drives').then(r => r.json());
+    const targets = (all.drives || []).filter(d =>
+        d.reachable &&
+        d.percent !== null &&
+        d.name !== currentName
+    );
+
+    if (!targets.length) {
+        actions.style.display = 'none';
+        return;
+    }
+
+    select.innerHTML = targets.map(d =>
+        `<option value="${_esc(d.name)}" data-server="${_esc(d.server)}">` +
+        `${_esc(d.server)} / ${_esc(d.name)} (${d.percent}%)</option>`
+    ).join('');
+    actions.style.display = '';
+}
+
+async function runVolumeSwitch() {
+    const select = document.getElementById('tc-switch-target');
+    const btn    = document.getElementById('btn-switch-volume');
+    const curEl  = document.getElementById('tc-vol-name');
+    if (!select || !curEl) return;
+
+    const current = curEl.textContent.trim();
+    const next    = select.value;
+    if (!current || !next || current === 'UNKNOWN' || current === '—') {
+        alert('Cannot switch: active volume is unknown.');
+        return;
+    }
+    if (!confirm(`Switch Teamcenter default volume from "${current}" to "${next}"?`)) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Switching…';
+    }
+    try {
+        const resp = await fetch('/switch_volume', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current, next, server: selectedServer() }),
+        });
+        const d = await resp.json();
+        if (d.ok) {
+            await loadSwitchLog();
+            await loadSwitchHistory();
+            alert('Volume switch completed. See Switch Log for details.');
+        } else {
+            alert('Volume switch failed: ' + (d.error || 'see Switch Log'));
+            await loadSwitchLog();
+        }
+    } catch (err) {
+        alert('Switch request failed: ' + err);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Switch Volume';
+        }
     }
 }
 
@@ -397,7 +544,7 @@ async function loadTopDrive() {
 
 /* ---- Available Drives ------------------------------------ */
 async function loadAvailableDrives() {
-    const d    = await fetch('/get_available_drives').then(r => r.json());
+    const d    = await fetch(withServer('/get_available_drives')).then(r => r.json());
     const list = document.getElementById('available-drives-list');
     if (!list) return;
     list.innerHTML = '';
@@ -407,14 +554,14 @@ async function loadAvailableDrives() {
             list.innerHTML += `
                 <div class="drive-row">
                     <span>
-                        <span class="drive-row-name">${drive.name}</span>
-                        <span class="drive-row-mount">${drive.mountpoint}</span>
+                        <span class="drive-row-name">${drive.server || ''} / ${drive.name}</span>
+                        <span class="drive-row-mount">${drive.mountpoint || ''}</span>
                     </span>
                     <span class="dr-pct-chip">${drive.percent}%</span>
                 </div>`;
         });
     } else {
-        list.innerHTML = '<div class="no-data">No drives below 60%</div>';
+        list.innerHTML = `<div class="no-data">No available volumes below 60% for ${selectedServer() || 'selection'}</div>`;
     }
 
     const footer  = document.getElementById('available-drives-status');
@@ -425,35 +572,43 @@ async function loadAvailableDrives() {
     }
 }
 
-/* ---- All Drives Overview --------------------------------- */
+/* ---- All Volumes Overview (all servers, not filtered) ---- */
 async function loadAllDrives() {
     const d    = await fetch('/get_all_drives').then(r => r.json());
     const body = document.getElementById('all-drives-body');
     if (!body || !d.drives) return;
+    body.innerHTML = '';
 
     const grid = document.createElement('div');
     grid.className = 'all-drives-grid';
 
     d.drives.forEach(drive => {
-        const s       = classify(drive.percent);
+        const s       = drive.status || classify(drive.percent);
         const tcBadge = drive.is_current_tc_vol ? `<span class="tc-badge">TC Active</span>` : '';
+        const srvBadge = `<span class="server-badge">${drive.server || '?'}</span>`;
+        const pctText = drive.reachable && drive.percent !== null && drive.percent !== undefined
+            ? `${drive.percent}%`
+            : 'N/A';
+        const barWidth = drive.reachable && drive.percent != null ? drive.percent : 0;
+        const meta = drive.reachable
+            ? `<span>Used&nbsp;${drive.used_gb}</span>
+               <span>Free&nbsp;${drive.free_gb}</span>
+               <span>Total&nbsp;${drive.total_gb}</span>`
+            : `<span class="unreachable-note">Path configured but unreachable</span>`;
+
         grid.innerHTML += `
             <div class="drive-tile ${accentClass(s)}">
                 <div class="drive-tile-top">
                     <div>
-                        <div class="drive-tile-name">${drive.name} ${tcBadge}</div>
-                        <div class="drive-tile-mount">${drive.mountpoint} &middot; ${drive.fstype}</div>
+                        <div class="drive-tile-name">${srvBadge} ${drive.name} ${tcBadge}</div>
+                        <div class="drive-tile-mount">${drive.mountpoint || ''} ${drive.fstype ? '&middot; ' + drive.fstype : ''}</div>
                     </div>
-                    <div class="drive-tile-pct ${pctClass(s)}">${drive.percent}%</div>
+                    <div class="drive-tile-pct ${pctClass(s)}">${pctText}</div>
                 </div>
                 <div class="progress-track">
-                    <div class="progress-fill ${fillClass(s)}" style="width:${drive.percent}%"></div>
+                    <div class="progress-fill ${fillClass(s)}" style="width:${barWidth}%"></div>
                 </div>
-                <div class="drive-tile-meta">
-                    <span>Used&nbsp;${drive.used_gb}</span>
-                    <span>Free&nbsp;${drive.free_gb}</span>
-                    <span>Total&nbsp;${drive.total_gb}</span>
-                </div>
+                <div class="drive-tile-meta">${meta}</div>
             </div>`;
     });
 
@@ -522,7 +677,7 @@ const _trendState = { range: 'all', hidden: new Set() };
 let   _trendRawData = null;
 
 async function loadUsageTrend() {
-    const d = await fetch('/get_usage_history').then(r => r.json());
+    const d = await fetch(withServer('/get_usage_history')).then(r => r.json());
     _trendRawData = (d.data || '').trim();
     _renderTrend();
 }
@@ -806,5 +961,8 @@ function _svgMsg(svg, msg) {
     svg.appendChild(t);
 }
 function _statusColor(s) {
-    return s === 'critical' ? 'var(--red)' : s === 'moderate' ? 'var(--amber)' : 'var(--green)';
+    return s === 'critical' ? 'var(--red)'
+         : s === 'moderate' ? 'var(--amber)'
+         : s === 'unreachable' ? 'var(--text-muted)'
+         : 'var(--green)';
 }

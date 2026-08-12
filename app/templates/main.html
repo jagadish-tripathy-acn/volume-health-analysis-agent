@@ -18,6 +18,12 @@
                 </div>
             </div>
             <div class="header-right">
+                <div class="server-selector-wrap">
+                    <label for="server-select" class="server-select-label">Server</label>
+                    <select id="server-select" class="server-select" onchange="onServerChange()" title="Select LAB server to view details">
+                        <option value="">Loading…</option>
+                    </select>
+                </div>
                 <span class="last-update" id="last-update-header"></span>
                 <button class="btn-refresh" id="refresh-btn" onclick="refreshDashboard()" title="Refresh dashboard data">
                     <span id="refresh-icon">&#8635;</span> Refresh
