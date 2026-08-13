@@ -805,18 +805,18 @@ function _renderTrend() {
         const gl = _el('line');
         gl.setAttribute('x1', pad.left); gl.setAttribute('y1', y.toFixed(1));
         gl.setAttribute('x2', W - pad.right); gl.setAttribute('y2', y.toFixed(1));
-        gl.setAttribute('stroke', '#1f2330'); gl.setAttribute('stroke-width', '1');
+        gl.setAttribute('stroke', '#e5e9f2'); gl.setAttribute('stroke-width', '1');
         svg.appendChild(gl);
         const yt = _el('text');
         yt.setAttribute('x', pad.left - 6); yt.setAttribute('y', (y + 4).toFixed(1));
-        yt.setAttribute('text-anchor', 'end'); yt.setAttribute('font-size', '9'); yt.setAttribute('fill', '#4b5268');
+        yt.setAttribute('text-anchor', 'end'); yt.setAttribute('font-size', '9'); yt.setAttribute('fill', '#8b93a7');
         yt.textContent = i + '%';
         svg.appendChild(yt);
     }
 
     // Threshold lines
-    [{ y: 90, color: '#ef4444', label: '90% Critical' },
-     { y: 60, color: '#f59e0b', label: '60% Moderate' }].forEach(ref => {
+    [{ y: 90, color: '#dc2626', label: '90% Critical' },
+     { y: 60, color: '#d97706', label: '60% Moderate' }].forEach(ref => {
         const yy = pad.top + innerH - (ref.y / 100) * innerH;
         const rl = _el('line');
         rl.setAttribute('x1', pad.left); rl.setAttribute('y1', yy.toFixed(1));
@@ -838,7 +838,7 @@ function _renderTrend() {
         const x  = pad.left + xStep * i;
         const xt = _el('text');
         xt.setAttribute('x', x.toFixed(1)); xt.setAttribute('y', H - pad.bottom + 16);
-        xt.setAttribute('text-anchor', 'middle'); xt.setAttribute('font-size', '8'); xt.setAttribute('fill', '#4b5268');
+        xt.setAttribute('text-anchor', 'middle'); xt.setAttribute('font-size', '8'); xt.setAttribute('fill', '#8b93a7');
         xt.textContent = lbl;
         svg.appendChild(xt);
     });
@@ -847,11 +847,11 @@ function _renderTrend() {
     const xa = _el('line');
     xa.setAttribute('x1', pad.left); xa.setAttribute('y1', pad.top + innerH);
     xa.setAttribute('x2', W - pad.right); xa.setAttribute('y2', pad.top + innerH);
-    xa.setAttribute('stroke', '#2a2f3e'); svg.appendChild(xa);
+    xa.setAttribute('stroke', '#d8dee9'); svg.appendChild(xa);
     const ya = _el('line');
     ya.setAttribute('x1', pad.left); ya.setAttribute('y1', pad.top);
     ya.setAttribute('x2', pad.left); ya.setAttribute('y2', pad.top + innerH);
-    ya.setAttribute('stroke', '#2a2f3e'); svg.appendChild(ya);
+    ya.setAttribute('stroke', '#d8dee9'); svg.appendChild(ya);
 
     // Lines + areas + dots per drive
     visibleDrives.forEach((drive, idx) => {
@@ -883,7 +883,7 @@ function _renderTrend() {
             const ci = _el('circle');
             ci.setAttribute('cx', c.x.toFixed(2)); ci.setAttribute('cy', c.y.toFixed(2));
             ci.setAttribute('r', '4'); ci.setAttribute('fill', color);
-            ci.setAttribute('stroke', '#0d0f14'); ci.setAttribute('stroke-width', '1.5');
+            ci.setAttribute('stroke', '#ffffff'); ci.setAttribute('stroke-width', '1.5');
             const tt = _el('title'); tt.textContent = `${c.ts}  |  ${drive}  |  ${c.pct}%`;
             ci.appendChild(tt); svg.appendChild(ci);
         });
@@ -956,7 +956,7 @@ function _svgMsg(svg, msg) {
     const t = _el('text');
     t.setAttribute('x', '50%'); t.setAttribute('y', '50%');
     t.setAttribute('text-anchor', 'middle'); t.setAttribute('font-size', '12');
-    t.setAttribute('fill', '#4b5268');
+    t.setAttribute('fill', '#8b93a7');
     t.textContent = msg;
     svg.appendChild(t);
 }
