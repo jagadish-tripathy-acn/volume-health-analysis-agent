@@ -7,6 +7,21 @@ const _dashState = {
     servers: [],
 };
 
+const _agentState = {
+    open: false,
+    fetched: false,
+};
+
+const _volumeOverviewState = {
+    expanded: false,
+    extraCount: 0,
+};
+
+const _detailCardState = {
+    'switch-log': false,
+    'switch-history': false,
+};
+
 function selectedServer() {
     return _dashState.server || '';
 }
@@ -19,13 +34,19 @@ function withServer(url) {
 }
 
 async function initDashboard() {
+    _agentState.open = false;
+    _agentState.fetched = false;
+    _volumeOverviewState.expanded = false;
+    _detailCardState['switch-log'] = false;
+    _detailCardState['switch-history'] = false;
+
     // Collect fresh volume data first, then render all widgets
     await collectVolumeData();
     await loadServerSelector();
     loadSelectedViews();
     // All-servers inventory (not filtered)
     loadAllDrives();
-    loadAgentSummary();
+    // Do not fetch / generate AI summary while the insight strip is collapsed
     loadSwitchLog();
     loadSwitchHistory();
 }
@@ -34,9 +55,11 @@ function loadSelectedViews() {
     loadLastUpdate();
     loadAlertBanner();
     loadKpiStrip();
-    loadCurrentVolume();
-    loadAvailableDrives();
-    loadUsageTrend();
+    // Available Drives section is commented out in the template (kept for later reuse)
+    // loadAvailableDrives();
+    loadCurrentVolume()
+        .catch(e => console.warn('Failed to load active volume:', e))
+        .then(() => loadUsageTrend());
 }
 
 async function collectVolumeData() {
@@ -72,6 +95,8 @@ function onServerChange() {
     if (!sel) return;
     _dashState.server = sel.value;
     localStorage.setItem('vha_selected_server', _dashState.server);
+    _trendState.visible = null;
+    _trendState.pickerOpen = false;
     loadSelectedViews();
 }
 
@@ -121,17 +146,93 @@ async function refreshDashboard() {
     icon.textContent = '↻';
 }
 
+/* ---- Overall health (rule-based, no LLM) ----------------- */
+function overallHealthFromCounts(d) {
+    const high = d.high || 0;
+    const moderate = d.moderate || 0;
+    const unreachable = d.unreachable || 0;
+    const healthy = d.healthy || 0;
+    if (high > 0) return { key: 'critical', label: 'Critical' };
+    if (moderate > 0) return { key: 'warning', label: 'Warning' };
+    if (unreachable > 0) return { key: 'watch', label: 'Watch' };
+    if (healthy > 0) return { key: 'healthy', label: 'Healthy' };
+    return { key: 'unknown', label: 'No data' };
+}
+
+function _applyOverallHealthBadge(health) {
+    const badge = document.getElementById('agent-overall-badge');
+    const card  = document.getElementById('agent-summary-card');
+    if (badge) {
+        const pill = health.key === 'warning' || health.key === 'watch' ? 'moderate'
+                   : health.key === 'unknown' ? 'unknown'
+                   : health.key;
+        badge.className = 'status-pill ' + pillClass(pill);
+        badge.textContent = health.label;
+    }
+    if (card) {
+        const color = health.key === 'critical' ? 'var(--red)'
+                    : (health.key === 'warning' || health.key === 'watch') ? 'var(--amber)'
+                    : health.key === 'healthy' ? 'var(--green)'
+                    : 'var(--purple)';
+        card.style.borderTopColor = color;
+    }
+}
+
 /* ---- Agent Summary --------------------------------------- */
+function toggleAgentSummary() {
+    const panel = document.getElementById('agent-summary-panel');
+    const btn   = document.getElementById('btn-toggle-agent-summary');
+    if (!panel) return;
+
+    _agentState.open = !_agentState.open;
+    panel.classList.toggle('hidden', !_agentState.open);
+    if (btn) {
+        btn.setAttribute('aria-expanded', String(_agentState.open));
+        btn.classList.toggle('open', _agentState.open);
+        const label = _agentState.open ? 'Hide' : 'Details';
+        btn.innerHTML = `${label} <span class="chevron" aria-hidden="true">&#9662;</span>`;
+    }
+
+    if (_agentState.open && !_agentState.fetched) {
+        _agentState.fetched = true;
+        loadAgentSummary();
+    }
+}
+
+function toggleAgentSection(btn) {
+    const section = btn && btn.closest ? btn.closest('.agent-section') : null;
+    if (!section || section.classList.contains('is-empty')) return;
+    const open = !section.classList.contains('open');
+    section.classList.toggle('open', open);
+    const body = section.querySelector('.agent-section-body');
+    if (body) body.classList.toggle('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
+}
+
 async function loadAgentSummary() {
-    const d       = await fetch('/get_agent_summary').then(r => r.json());
     const content = document.getElementById('agent-summary-content');
     const empty   = document.getElementById('agent-summary-empty');
-    const card    = document.getElementById('agent-summary-card');
     const tsEl    = document.getElementById('agent-summary-generated');
 
-    if (!d.exists || !d.data.trim()) {
+    let d;
+    try {
+        d = await fetch('/get_agent_summary').then(r => r.json());
+    } catch (e) {
         if (content) content.classList.add('hidden');
-        if (empty)   empty.classList.remove('hidden');
+        if (empty) {
+            empty.classList.remove('hidden');
+            const text = empty.querySelector('.agent-empty-text');
+            if (text) text.textContent = 'No data available';
+        }
+        return;
+    }
+
+    if (!d.exists || !d.data.trim()) {
+        if (content) {
+            content.innerHTML = '';
+            content.classList.add('hidden');
+        }
+        if (empty) empty.classList.remove('hidden');
         return;
     }
 
@@ -149,19 +250,9 @@ async function loadAgentSummary() {
 
     const body = bodyLines.join('\n').trim();
 
-    // Parse the overall rating for the card accent colour
-    const ratingMatch = body.match(/OVERALL HEALTH RATING\s*[:\-–]\s*(\w+)/i);
-    const rating      = ratingMatch ? ratingMatch[1].toLowerCase() : 'unknown';
-    const ratingColor = rating === 'critical' ? 'var(--red)'
-                      : rating === 'warning'  ? 'var(--amber)'
-                      : rating === 'watch'    ? 'var(--amber)'
-                      : rating === 'healthy'  ? 'var(--green)'
-                      : 'var(--purple)';
-    if (card) card.style.borderTopColor = ratingColor;
-
-    // Render structured sections
     const SECTIONS = [
         'OVERALL HEALTH RATING',
+        'EXECUTIVE SUMMARY',
         'ACTIVE TC VOLUME',
         'ALL DRIVES',
         'ANOMALIES DETECTED',
@@ -170,7 +261,8 @@ async function loadAgentSummary() {
     ];
 
     const SECTION_META = {
-        'OVERALL HEALTH RATING': { icon: '🩺', badge: null },
+        'OVERALL HEALTH RATING': { icon: '🩺', badge: 'sb-purple' },
+        'EXECUTIVE SUMMARY':     { icon: '📌', badge: 'sb-purple' },
         'ACTIVE TC VOLUME':      { icon: '💾', badge: 'sb-blue' },
         'ALL DRIVES':            { icon: '🖥',  badge: 'sb-purple' },
         'ANOMALIES DETECTED':    { icon: '⚠️', badge: 'sb-amber' },
@@ -178,7 +270,6 @@ async function loadAgentSummary() {
         'RECOMMENDATIONS':       { icon: '📋', badge: 'sb-green' },
     };
 
-    // Split body into named sections
     const sectionMap = {};
     let currentSection = null;
     let currentLines   = [];
@@ -190,7 +281,6 @@ async function loadAgentSummary() {
         if (matchedSection) {
             if (currentSection) sectionMap[currentSection] = currentLines.join('\n').trim();
             currentSection = matchedSection;
-            // Capture any text after the heading colon on the same line
             const colonIdx = line.indexOf(':');
             currentLines   = colonIdx >= 0 ? [line.slice(colonIdx + 1).trim()] : [];
         } else if (currentSection) {
@@ -199,45 +289,53 @@ async function loadAgentSummary() {
     });
     if (currentSection) sectionMap[currentSection] = currentLines.join('\n').trim();
 
-    // Build HTML
+    const renderSections = [
+        'OVERALL HEALTH RATING',
+        'EXECUTIVE SUMMARY',
+        'ACTIVE TC VOLUME',
+        'ALL DRIVES',
+        'ANOMALIES DETECTED',
+        'ACTIONS TAKEN',
+        'RECOMMENDATIONS',
+    ];
+
     let html = '';
-
-    // Overall rating banner
-    const overallText = sectionMap['OVERALL HEALTH RATING'] || rating.toUpperCase();
-    const ratingClass = rating === 'critical' ? 'rating-critical'
-                      : (rating === 'warning' || rating === 'watch') ? 'rating-warning'
-                      : rating === 'healthy' ? 'rating-healthy'
-                      : 'rating-unknown';
-    html += `<div class="agent-rating-banner ${ratingClass}">
-        <span class="agent-rating-icon">🩺</span>
-        <span class="agent-rating-label">Overall Health</span>
-        <span class="agent-rating-value">${_esc(overallText)}</span>
-    </div>`;
-
-    // Remaining sections as collapsible blocks
-    const renderSections = ['ACTIVE TC VOLUME', 'ALL DRIVES', 'ANOMALIES DETECTED', 'ACTIONS TAKEN', 'RECOMMENDATIONS'];
     renderSections.forEach(sec => {
-        const text = sectionMap[sec];
-        if (!text) return;
+        const text = (sectionMap[sec] || '').trim();
+        const hasData = !!text;
         const meta = SECTION_META[sec] || { icon: '•', badge: null };
         const badgeHtml = meta.badge
             ? `<span class="sect-badge ${meta.badge}" style="margin-left:auto;font-size:0.62rem">${sec}</span>`
             : '';
+        if (!hasData) {
+            html += `
+            <div class="agent-section is-empty">
+                <div class="agent-section-head">
+                    <span class="agent-section-icon">${meta.icon}</span>
+                    <span class="agent-section-title">${sec}</span>
+                    ${badgeHtml}
+                </div>
+                <div class="agent-section-body">
+                    <div class="empty-hint">No data available</div>
+                </div>
+            </div>`;
+            return;
+        }
         const formattedText = _formatSummaryText(text, sec);
         html += `
         <div class="agent-section">
-            <div class="agent-section-head">
+            <button type="button" class="agent-section-head" onclick="toggleAgentSection(this)" aria-expanded="false">
                 <span class="agent-section-icon">${meta.icon}</span>
                 <span class="agent-section-title">${sec}</span>
                 ${badgeHtml}
-            </div>
-            <div class="agent-section-body">${formattedText}</div>
+                <span class="chevron" aria-hidden="true">&#9662;</span>
+            </button>
+            <div class="agent-section-body hidden">${formattedText}</div>
         </div>`;
     });
 
-    // Fallback: if no sections were found, render raw text
     if (!Object.keys(sectionMap).length) {
-        html += `<pre class="agent-raw-text">${_esc(body)}</pre>`;
+        html = `<pre class="agent-raw-text">${_esc(body)}</pre>`;
     }
 
     if (content) {
@@ -259,7 +357,6 @@ function _formatSummaryText(text, section) {
 
         // Bullet / list item lines (start with -, •, *, number.)
         if (/^[-•*]\s/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
-            // Highlight drive names like C:, D:, or VOLUME_NAME
             const content = _esc(trimmed.replace(/^[-•*\d.]\s*/, ''));
             html += `<div class="agent-list-item">${content}</div>`;
             return;
@@ -280,7 +377,6 @@ function _formatSummaryText(text, section) {
             }
         }
 
-        // Plain text
         html += `<div class="agent-text-line">${_esc(trimmed)}</div>`;
     });
     return html || `<div class="agent-text-line">${_esc(text)}</div>`;
@@ -306,7 +402,6 @@ async function generateAgentSummary() {
     btn.classList.add('generating');
     if (icon) icon.textContent = '⟳';
 
-    // Show a spinner in the card body while waiting
     const content = document.getElementById('agent-summary-content');
     const empty   = document.getElementById('agent-summary-empty');
     if (content) content.innerHTML = '<div class="agent-generating-msg">&#129302;&nbsp; Claude is analysing your volumes&hellip;</div>';
@@ -317,7 +412,8 @@ async function generateAgentSummary() {
         const resp = await fetch('/run_agent_summary', { method: 'POST' });
         const d    = await resp.json();
         if (d.ok) {
-            await loadAgentSummary();   // re-render with fresh file
+            _agentState.fetched = true;
+            await loadAgentSummary();
         } else {
             if (content) content.innerHTML =
                 `<div class="agent-error-msg">&#10060;&nbsp; Agent error: ${_esc(d.error || 'Unknown error')}</div>`;
@@ -364,6 +460,7 @@ async function loadKpiStrip() {
     _setText('kpi-healthy',     d.healthy);
     _setText('kpi-unreachable', d.unreachable || 0);
 
+    _applyOverallHealthBadge(overallHealthFromCounts(d));
     _drawUtilSplit(d.high, d.moderate, d.healthy, total, d.unreachable || 0);
 }
 
@@ -422,6 +519,9 @@ async function loadCurrentVolume() {
     if (stats) stats.style.display = 'none';
     if (barWrap) barWrap.style.display = 'none';
     if (actions) actions.style.display = 'none';
+
+    _trendState.currentVolume = d.name || '';
+    _trendState.currentServer = d.server || selectedServer();
 
     if (d.found && d.percent !== null && d.percent !== undefined) {
         const s = d.status || classify(d.percent);
@@ -542,7 +642,7 @@ async function loadTopDrive() {
     if (card) card.style.borderTopColor = _statusColor(s);
 }
 
-/* ---- Available Drives ------------------------------------ */
+/* ---- Available Drives (kept for later reuse) ------------- */
 async function loadAvailableDrives() {
     const d    = await fetch(withServer('/get_available_drives')).then(r => r.json());
     const list = document.getElementById('available-drives-list');
@@ -572,17 +672,42 @@ async function loadAvailableDrives() {
     }
 }
 
-/* ---- All Volumes Overview (all servers, not filtered) ---- */
+/* ---- All Volumes Overview (all servers, all states) ------ */
+const VOLUME_STATUS_RANK = { critical: 0, moderate: 1, unreachable: 2, unknown: 3, healthy: 4 };
+
 async function loadAllDrives() {
     const d    = await fetch('/get_all_drives').then(r => r.json());
     const body = document.getElementById('all-drives-body');
-    if (!body || !d.drives) return;
+    if (!body) return;
     body.innerHTML = '';
+    _volumeOverviewState.expanded = false;
+
+    const drives = d.drives || [];
+    if (!drives.length) {
+        body.innerHTML = '<div class="empty-hint">No data available</div>';
+        const moreBtn = document.getElementById('btn-show-more-volumes');
+        const moreWrap = document.getElementById('all-drives-more-wrap');
+        if (moreBtn) moreBtn.classList.add('hidden');
+        if (moreWrap) moreWrap.classList.add('hidden');
+        return;
+    }
+
+    drives.sort((a, b) => {
+        const sa = a.status || classify(a.percent);
+        const sb = b.status || classify(b.percent);
+        const ra = VOLUME_STATUS_RANK[sa] ?? 9;
+        const rb = VOLUME_STATUS_RANK[sb] ?? 9;
+        if (ra !== rb) return ra - rb;
+        const pa = a.percent == null ? -1 : a.percent;
+        const pb = b.percent == null ? -1 : b.percent;
+        return pb - pa;
+    });
 
     const grid = document.createElement('div');
     grid.className = 'all-drives-grid';
+    grid.id = 'all-drives-grid';
 
-    d.drives.forEach(drive => {
+    drives.forEach((drive, idx) => {
         const s       = drive.status || classify(drive.percent);
         const tcBadge = drive.is_current_tc_vol ? `<span class="tc-badge">TC Active</span>` : '';
         const srvBadge = `<span class="server-badge">${drive.server || '?'}</span>`;
@@ -595,9 +720,10 @@ async function loadAllDrives() {
                <span>Free&nbsp;${drive.free_gb}</span>
                <span>Total&nbsp;${drive.total_gb}</span>`
             : `<span class="unreachable-note">Path configured but unreachable</span>`;
+        const extraClass = idx >= 5 ? ' drive-tile-extra hidden' : '';
 
         grid.innerHTML += `
-            <div class="drive-tile ${accentClass(s)}">
+            <div class="drive-tile ${accentClass(s)}${extraClass}">
                 <div class="drive-tile-top">
                     <div>
                         <div class="drive-tile-name">${srvBadge} ${drive.name} ${tcBadge}</div>
@@ -613,39 +739,112 @@ async function loadAllDrives() {
     });
 
     body.appendChild(grid);
+
+    _volumeOverviewState.extraCount = Math.max(0, drives.length - 5);
+    const moreBtn = document.getElementById('btn-show-more-volumes');
+    const moreWrap = document.getElementById('all-drives-more-wrap');
+    if (moreBtn) {
+        if (_volumeOverviewState.extraCount > 0) {
+            moreBtn.classList.remove('hidden');
+            moreBtn.textContent = 'Show more (' + _volumeOverviewState.extraCount + ')';
+            if (moreWrap) moreWrap.classList.remove('hidden');
+        } else {
+            moreBtn.classList.add('hidden');
+            if (moreWrap) moreWrap.classList.add('hidden');
+        }
+    }
+}
+
+function toggleAllVolumesExpand() {
+    _volumeOverviewState.expanded = !_volumeOverviewState.expanded;
+    document.querySelectorAll('#all-drives-grid .drive-tile-extra').forEach(el => {
+        el.classList.toggle('hidden', !_volumeOverviewState.expanded);
+    });
+    const moreBtn = document.getElementById('btn-show-more-volumes');
+    if (!moreBtn) return;
+    moreBtn.textContent = _volumeOverviewState.expanded
+        ? 'Show less'
+        : 'Show more (' + _volumeOverviewState.extraCount + ')';
+}
+
+/* ---- Detail cards (text logs): empty vs expandable ------- */
+function toggleDetailCard(key) {
+    const detail = document.getElementById(key + '-detail');
+    const body   = document.getElementById(key + '-body');
+    const btn    = document.getElementById('btn-toggle-' + key);
+    if (!detail || detail.dataset.hasData !== '1') return;
+
+    _detailCardState[key] = !_detailCardState[key];
+    const open = _detailCardState[key];
+    detail.classList.toggle('hidden', !open);
+    if (body) body.classList.toggle('hidden', !open);
+    if (btn) {
+        btn.setAttribute('aria-expanded', String(open));
+        btn.classList.toggle('open', open);
+        const label = open ? 'Hide' : 'Details';
+        btn.innerHTML = `${label} <span class="chevron" aria-hidden="true">&#9662;</span>`;
+    }
+}
+
+function _setDetailCard(key, hasData, text) {
+    const empty  = document.getElementById(key + '-empty');
+    const detail = document.getElementById(key + '-detail');
+    const body   = document.getElementById(key + '-body');
+    const pre    = document.getElementById(key + '-content');
+    const btn    = document.getElementById('btn-toggle-' + key);
+
+    _detailCardState[key] = false;
+
+    if (!hasData) {
+        if (body) body.classList.remove('hidden');
+        if (empty) empty.classList.remove('hidden');
+        if (detail) {
+            detail.classList.add('hidden');
+            detail.dataset.hasData = '0';
+        }
+        if (pre) pre.textContent = '';
+        if (btn) {
+            btn.classList.add('hidden');
+            btn.setAttribute('aria-expanded', 'false');
+            btn.classList.remove('open');
+        }
+        return;
+    }
+
+    if (empty) empty.classList.add('hidden');
+    if (body) body.classList.add('hidden');
+    if (pre) {
+        pre.textContent = text;
+        pre.style.color = '';
+    }
+    if (detail) {
+        detail.classList.add('hidden');
+        detail.dataset.hasData = '1';
+    }
+    if (btn) {
+        btn.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.classList.remove('open');
+        btn.innerHTML = 'Details <span class="chevron" aria-hidden="true">&#9662;</span>';
+    }
 }
 
 /* ---- Switch Log ------------------------------------------ */
 async function loadSwitchLog() {
     const d    = await fetch('/get_switch_log').then(r => r.json());
-    const el   = document.getElementById('switch-log-content');
     const card = document.getElementById('switch-log-card');
-    if (!el) return;
-
-    if (d.exists && d.data) {
-        el.textContent = d.data;
-        if (card && (d.data.includes('SUCCESS') || d.data.includes('PARTIAL'))) {
-            card.style.borderTopColor = 'var(--amber)';
-        }
-    } else {
-        el.textContent = 'No volume switch has been performed yet.';
-        el.style.color = 'var(--text-muted)';
+    const hasData = !!(d.exists && d.data && d.data.trim());
+    _setDetailCard('switch-log', hasData, hasData ? d.data : '');
+    if (card && hasData && (d.data.includes('SUCCESS') || d.data.includes('PARTIAL'))) {
+        card.style.borderTopColor = 'var(--amber)';
     }
 }
 
 /* ---- Switch History -------------------------------------- */
 async function loadSwitchHistory() {
-    const d    = await fetch('/get_switch_history').then(r => r.json());
-    const el   = document.getElementById('switch-history-content');
-    const card = document.getElementById('switch-history-card');
-    if (!el) return;
-
-    if (d.exists && d.data) {
-        el.textContent = d.data;
-    } else {
-        el.textContent = 'No switch history yet. History is recorded here after each volume switch.';
-        el.style.color = 'var(--text-muted)';
-    }
+    const d = await fetch('/get_switch_history').then(r => r.json());
+    const hasData = !!(d.exists && d.data && d.data.trim());
+    _setDetailCard('switch-history', hasData, hasData ? d.data : '');
 }
 
 function openHistoryModal() {
@@ -673,7 +872,13 @@ function closeModal(id, event) {
 }
 
 /* ---- Usage Trend Chart ----------------------------------- */
-const _trendState = { range: 'all', hidden: new Set() };
+const _trendState = {
+    range: 'week',
+    visible: null,
+    pickerOpen: false,
+    currentVolume: '',
+    currentServer: '',
+};
 let   _trendRawData = null;
 
 async function loadUsageTrend() {
@@ -682,101 +887,144 @@ async function loadUsageTrend() {
     _renderTrend();
 }
 
+function _parseTrendTs(ts) {
+    const m = String(ts).match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (!m) return null;
+    const months = { Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11 };
+    const month = months[m[2]];
+    if (month === undefined) return null;
+    return new Date(Number(m[3]), month, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)).getTime();
+}
+
+function _defaultVisibleDrive(allDrives) {
+    const server = _trendState.currentServer || selectedServer();
+    const volName = (_trendState.currentVolume || '').trim();
+    if (volName && volName !== 'UNKNOWN' && volName !== '—') {
+        const full = server ? (server + '/' + volName) : '';
+        if (full && allDrives.includes(full)) return full;
+        if (allDrives.includes(volName)) return volName;
+        const hit = allDrives.find(d => d === volName || d.endsWith('/' + volName));
+        if (hit) return hit;
+    }
+    if (server) {
+        const prefixed = allDrives.find(d => d.startsWith(server + '/'));
+        if (prefixed) return prefixed;
+    }
+    return allDrives[0] || null;
+}
+
 function _renderTrend() {
     const svg             = document.getElementById('usageTrendChart');
     const legendContainer = document.getElementById('usageLegend');
     const filterBar       = document.getElementById('trend-filters');
+    const pickerWrap      = document.getElementById('trend-volume-picker');
     const statsWrap       = document.getElementById('trendStatsTable');
     if (!svg) return;
     svg.innerHTML = '';
-    legendContainer.innerHTML = '';
+    if (legendContainer) legendContainer.innerHTML = '';
 
     if (!_trendRawData) {
-        _svgMsg(svg, 'No history data. Run analysis to populate trend.');
+        _svgMsg(svg, 'No data available');
         if (filterBar) filterBar.innerHTML = '';
+        if (pickerWrap) pickerWrap.innerHTML = '';
         if (statsWrap) statsWrap.innerHTML = '';
         return;
     }
 
-    // Parse all records
     const allRecords = [];
     _trendRawData.split('\n').filter(Boolean).forEach(line => {
         const parts = line.split('|').map(x => x.trim());
         if (parts.length < 3) return;
         const [ts, drive, pctStr] = parts;
         const pct = parseFloat(pctStr.replace('%', ''));
-        if (!isNaN(pct)) allRecords.push({ ts, drive, pct });
+        if (!isNaN(pct)) allRecords.push({ ts, drive, pct, t: _parseTrendTs(ts) });
     });
 
-    if (!allRecords.length) { _svgMsg(svg, 'No history data. Run analysis to populate trend.'); return; }
-
-    const allDrives = [...new Set(allRecords.map(r => r.drive))];
-    const allTs     = [...new Set(allRecords.map(r => r.ts))];
-
-    // Time range filter
-    let visibleTs = allTs;
-    if (_trendState.range !== 'all') {
-        const n = parseInt(_trendState.range);
-        visibleTs = allTs.slice(-n);
+    if (!allRecords.length) {
+        _svgMsg(svg, 'No data available');
+        if (filterBar) filterBar.innerHTML = '';
+        if (pickerWrap) pickerWrap.innerHTML = '';
+        return;
     }
 
-    const records = allRecords.filter(r => visibleTs.includes(r.ts));
-    const labels  = [...new Set(records.map(r => r.ts))];
+    const allDrives = [...new Set(allRecords.map(r => r.drive))];
+    const parsedTimes = allRecords.map(r => r.t).filter(t => t != null);
+    const latestT = parsedTimes.length ? Math.max.apply(null, parsedTimes) : null;
 
+    if (!(_trendState.visible instanceof Set) || ![..._trendState.visible].some(d => allDrives.includes(d))) {
+        const def = _defaultVisibleDrive(allDrives);
+        _trendState.visible = new Set(def ? [def] : []);
+    }
+
+    const MS_DAY = 24 * 60 * 60 * 1000;
+    const rangeMs = { day: MS_DAY, week: 7 * MS_DAY, month: 30 * MS_DAY };
+    let records = allRecords;
+    if (_trendState.range !== 'all' && latestT != null && rangeMs[_trendState.range]) {
+        const cutoff = latestT - rangeMs[_trendState.range];
+        records = allRecords.filter(r => r.t == null || r.t >= cutoff);
+    }
+
+    const labels = [...new Set(records.map(r => r.ts))];
     const palette  = ['#7c5cfc','#22c55e','#f59e0b','#3b82f6','#ef4444','#06b6d4','#ec4899','#a78bfa'];
     const colorMap = {};
     allDrives.forEach((drive, i) => { colorMap[drive] = palette[i % palette.length]; });
 
-    // ---- Filter bar ----
     if (filterBar) {
         const ranges = [
-            { key: 'all', label: 'All' },
-            { key: '5',   label: 'Last 5' },
-            { key: '10',  label: 'Last 10' },
-            { key: '20',  label: 'Last 20' },
+            { key: 'day',   label: 'Day' },
+            { key: 'week',  label: 'Week' },
+            { key: 'month', label: 'Month' },
+            { key: 'all',   label: 'All' },
         ];
         const rangeHtml = ranges.map(r =>
-            `<button class="trend-range-btn ${_trendState.range === r.key ? 'active' : ''}"
+            `<button type="button" class="trend-range-btn ${_trendState.range === r.key ? 'active' : ''}"
                      onclick="_setTrendRange('${r.key}')">${r.label}</button>`
         ).join('');
-
-        const driveChips = allDrives.map(drive => {
-            const hidden = _trendState.hidden.has(drive);
-            const dot    = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${colorMap[drive]};margin-right:5px;flex-shrink:0"></span>`;
-            return `<button class="trend-drive-chip ${hidden ? 'dimmed' : ''}"
-                            onclick="_toggleDrive('${drive}')"
-                            title="${hidden ? 'Show' : 'Hide'} ${drive}">
-                        ${dot}${drive}
-                    </button>`;
-        }).join('');
-
         filterBar.innerHTML = `
             <div class="trend-filter-row">
                 <div class="trend-filter-group">
                     <span class="trend-filter-label">Time Range</span>
                     <div class="trend-range-btns">${rangeHtml}</div>
                 </div>
-                <div class="trend-filter-group">
-                    <span class="trend-filter-label">Drives</span>
-                    <div class="trend-drive-chips">${driveChips}</div>
-                </div>
             </div>`;
     }
 
-    // Apply drive visibility
-    const visibleDrives = allDrives.filter(d => !_trendState.hidden.has(d));
+    if (pickerWrap) {
+        const nSel = [..._trendState.visible].filter(d => allDrives.includes(d)).length;
+        const menu = allDrives.map(drive => {
+            const on = _trendState.visible.has(drive);
+            const dot = `<span class="trend-picker-dot" style="background:${colorMap[drive]}"></span>`;
+            return `<label class="trend-picker-item ${on ? '' : 'dimmed'}">
+                        <input type="checkbox" ${on ? 'checked' : ''} onchange="_toggleDrive('${_esc(drive)}')">
+                        ${dot}<span>${_esc(drive)}</span>
+                    </label>`;
+        }).join('');
+        pickerWrap.innerHTML = `
+            <button type="button" class="trend-picker-btn ${_trendState.pickerOpen ? 'open' : ''}"
+                    onclick="_toggleTrendPicker(event)" title="Select volumes to plot">
+                Volumes (${nSel}) <span class="chevron">&#9662;</span>
+            </button>
+            <div class="trend-picker-menu ${_trendState.pickerOpen ? '' : 'hidden'}">${menu || '<div class="empty-hint">No volumes</div>'}</div>`;
+    }
+
+    const visibleDrives = allDrives.filter(d => _trendState.visible.has(d));
     const byDrive = {};
     visibleDrives.forEach(drive => {
         byDrive[drive] = records.filter(r => r.drive === drive);
     });
 
-    if (labels.length < 2) {
-        _svgMsg(svg, 'Not enough history points yet — run analysis again to build trend.');
-        _renderStatsTable(statsWrap, allDrives, allRecords, colorMap);
+    if (!visibleDrives.length) {
+        _svgMsg(svg, 'Select a volume in the chart corner to plot usage.');
+        if (statsWrap) statsWrap.innerHTML = '';
         return;
     }
 
-    // ---- Chart ----
+    if (labels.length < 2) {
+        _svgMsg(svg, 'Not enough history points yet — run analysis again to build trend.');
+        _renderStatsTable(statsWrap, visibleDrives, records, colorMap);
+        return;
+    }
+
     const W      = svg.clientWidth  || 700;
     const H      = svg.clientHeight || 280;
     const pad    = { top: 20, right: 90, bottom: 42, left: 46 };
@@ -799,7 +1047,6 @@ function _renderTrend() {
     });
     svg.appendChild(defs);
 
-    // Grid + Y labels
     for (let i = 0; i <= 100; i += 20) {
         const y  = pad.top + innerH - (i / 100) * innerH;
         const gl = _el('line');
@@ -814,7 +1061,6 @@ function _renderTrend() {
         svg.appendChild(yt);
     }
 
-    // Threshold lines
     [{ y: 90, color: '#dc2626', label: '90% Critical' },
      { y: 60, color: '#d97706', label: '60% Moderate' }].forEach(ref => {
         const yy = pad.top + innerH - (ref.y / 100) * innerH;
@@ -831,7 +1077,6 @@ function _renderTrend() {
         svg.appendChild(rt);
     });
 
-    // X tick labels
     const tickEvery = Math.ceil(labels.length / 7);
     labels.forEach((lbl, i) => {
         if (i % tickEvery !== 0 && i !== labels.length - 1) return;
@@ -843,7 +1088,6 @@ function _renderTrend() {
         svg.appendChild(xt);
     });
 
-    // Axes
     const xa = _el('line');
     xa.setAttribute('x1', pad.left); xa.setAttribute('y1', pad.top + innerH);
     xa.setAttribute('x2', W - pad.right); xa.setAttribute('y2', pad.top + innerH);
@@ -853,7 +1097,6 @@ function _renderTrend() {
     ya.setAttribute('x2', pad.left); ya.setAttribute('y2', pad.top + innerH);
     ya.setAttribute('stroke', '#d8dee9'); svg.appendChild(ya);
 
-    // Lines + areas + dots per drive
     visibleDrives.forEach((drive, idx) => {
         const color  = colorMap[drive];
         const points = byDrive[drive];
@@ -888,19 +1131,24 @@ function _renderTrend() {
             ci.appendChild(tt); svg.appendChild(ci);
         });
 
-        legendContainer.innerHTML += `
-            <div class="trend-legend-item">
-                <span class="trend-dot" style="background:${color};border-radius:50%"></span>
-                <span>${drive}</span>
-            </div>`;
+        if (legendContainer) {
+            legendContainer.innerHTML += `
+                <div class="trend-legend-item">
+                    <span class="trend-dot" style="background:${color};border-radius:50%"></span>
+                    <span>${drive}</span>
+                </div>`;
+        }
     });
 
-    // Stats table
-    _renderStatsTable(statsWrap, allDrives, records, colorMap);
+    _renderStatsTable(statsWrap, visibleDrives, records, colorMap);
 }
 
 function _renderStatsTable(wrap, drives, records, colorMap) {
-    if (!wrap || !drives.length) return;
+    if (!wrap) return;
+    if (!drives.length) {
+        wrap.innerHTML = '';
+        return;
+    }
     const rows = drives.map(drive => {
         const pts = records.filter(r => r.drive === drive).map(r => r.pct);
         if (!pts.length) return null;
@@ -911,6 +1159,11 @@ function _renderStatsTable(wrap, drives, records, colorMap) {
         const status = latest >= 90 ? 'critical' : latest >= 60 ? 'moderate' : 'healthy';
         return { drive, latest, min, max, avg, status, color: colorMap[drive] };
     }).filter(Boolean);
+
+    if (!rows.length) {
+        wrap.innerHTML = '<div class="empty-hint">No data available</div>';
+        return;
+    }
 
     const trs = rows.map(r => `
         <tr>
@@ -937,10 +1190,31 @@ function _setTrendRange(key) {
 }
 
 function _toggleDrive(drive) {
-    if (_trendState.hidden.has(drive)) _trendState.hidden.delete(drive);
-    else _trendState.hidden.add(drive);
+    if (!(_trendState.visible instanceof Set)) _trendState.visible = new Set();
+    if (_trendState.visible.has(drive)) _trendState.visible.delete(drive);
+    else _trendState.visible.add(drive);
     _renderTrend();
 }
+
+function _toggleTrendPicker(event) {
+    if (event) event.stopPropagation();
+    _trendState.pickerOpen = !_trendState.pickerOpen;
+    const menu = document.querySelector('#trend-volume-picker .trend-picker-menu');
+    const btn  = document.querySelector('#trend-volume-picker .trend-picker-btn');
+    if (menu) menu.classList.toggle('hidden', !_trendState.pickerOpen);
+    if (btn) btn.classList.toggle('open', _trendState.pickerOpen);
+}
+
+document.addEventListener('click', (e) => {
+    const wrap = document.getElementById('trend-volume-picker');
+    if (!wrap || !_trendState.pickerOpen) return;
+    if (wrap.contains(e.target)) return;
+    _trendState.pickerOpen = false;
+    const menu = wrap.querySelector('.trend-picker-menu');
+    const btn  = wrap.querySelector('.trend-picker-btn');
+    if (menu) menu.classList.add('hidden');
+    if (btn) btn.classList.remove('open');
+});
 
 /* ---- Tiny helpers ---------------------------------------- */
 function _setText(id, val) {

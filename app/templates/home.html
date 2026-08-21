@@ -57,28 +57,35 @@
 
     <!-- ===== AI AGENT SUMMARY ===== -->
     <div class="card" id="agent-summary-card">
-        <div class="card-header">
+        <div class="card-header agent-insight-strip">
             <span class="card-icon">&#129302;</span>
             <span class="card-title">AI Health Summary</span>
-            <span class="sect-badge sb-purple" style="margin-left:auto">Claude Sonnet</span>
+            <span class="agent-health-kicker">Overall health</span>
+            <span id="agent-overall-badge" class="status-pill pill-unknown">—</span>
             <span id="agent-summary-generated" class="agent-summary-ts"></span>
-        </div>
-        <div class="card-header" style="border-top:1px solid var(--border); background:transparent; justify-content:flex-end; padding:10px 18px">
-            <button class="btn-generate-summary" id="btn-generate-summary" onclick="generateAgentSummary()">
-                <span id="generate-summary-icon">&#9889;</span> Generate Summary
+            <button type="button" class="btn-section-toggle" id="btn-toggle-agent-summary"
+                    onclick="toggleAgentSummary()" aria-expanded="false" title="Show AI summary details">
+                Details <span class="chevron" aria-hidden="true">&#9662;</span>
             </button>
         </div>
-        <div class="card-body" id="agent-summary-body">
-            <div id="agent-summary-content" class="agent-summary-content"></div>
-            <div id="agent-summary-empty" class="agent-empty-state hidden">
-                <div class="agent-empty-icon">&#129302;</div>
-                <div class="agent-empty-text">No summary yet</div>
-                <div class="agent-empty-sub">Click <strong>Generate Summary</strong> above to run the Claude agent</div>
+        <div id="agent-summary-panel" class="agent-summary-panel hidden">
+            <div class="agent-summary-toolbar">
+                <button type="button" class="btn-generate-summary" id="btn-generate-summary" onclick="generateAgentSummary()">
+                    <span id="generate-summary-icon">&#9889;</span> Generate Summary
+                </button>
+            </div>
+            <div class="card-body" id="agent-summary-body">
+                <div id="agent-summary-content" class="agent-summary-content hidden"></div>
+                <div id="agent-summary-empty" class="agent-empty-state">
+                    <div class="agent-empty-icon">&#129302;</div>
+                    <div class="agent-empty-text">No data available</div>
+                    <div class="agent-empty-sub">Expand this panel, then click <strong>Generate Summary</strong> to run the Claude agent</div>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- ===== ROW 1: TC Volume · Most Used · Available Drives ===== -->
+    <!-- ===== ROW 1: Active TC Volume · Utilization Split ===== -->
     <div class="cards-row" style="grid-template-columns: 1fr 1fr">
 
         <!-- Active TC Volume (selected server) -->
@@ -109,7 +116,7 @@
             </div>
         </div>
 
-        <!-- Available Drives -->
+        <!-- AVAILABLE DRIVES (kept for later reuse)
         <div id="available-drives-card" class="card">
             <div class="card-header">
                 <span class="card-icon">&#9989;</span>
@@ -121,24 +128,10 @@
                 <div id="available-drives-status" class="status-footer"></div>
             </div>
         </div>
+        -->
 
-    </div>
-
-    <!-- ===== ROW 2: All Drives + Donut ===== -->
-    <div class="cards-row" style="grid-template-columns: 1fr 300px">
-
-        <!-- All Volumes Overview (always shows every server) -->
-        <div class="card">
-            <div class="card-header">
-                <span class="card-icon">&#128421;</span>
-                <span class="card-title">All Volumes Overview</span>
-                <span class="sect-badge sb-purple" style="margin-left:auto">All Servers</span>
-            </div>
-            <div class="card-body" id="all-drives-body"></div>
-        </div>
-
-        <!-- Utilization Split -->
-        <div class="card">
+        <!-- Utilization Split (moved into the former Available Drives slot) -->
+        <div class="card" id="util-split-card">
             <div class="card-header">
                 <span class="card-icon">&#128202;</span>
                 <span class="card-title">Utilization Split</span>
@@ -191,17 +184,36 @@
 
     </div>
 
+    <!-- ===== ROW 2: All Volumes Overview ===== -->
+    <div class="card" id="all-volumes-card">
+        <div class="card-header">
+            <span class="card-icon">&#128421;</span>
+            <span class="card-title">All Volumes Overview</span>
+            <span class="sect-badge sb-purple" style="margin-left:auto">All Servers</span>
+        </div>
+        <div class="card-body" id="all-drives-body"></div>
+        <div class="show-more-wrap hidden" id="all-drives-more-wrap">
+            <button type="button" class="btn-show-more hidden" id="btn-show-more-volumes" onclick="toggleAllVolumesExpand()">
+                Show more
+            </button>
+        </div>
+    </div>
+
     <!-- ===== ROW 3: Switch Log ===== -->
     <div class="card" id="switch-log-card">
         <div class="card-header">
             <span class="card-icon">&#128221;</span>
             <span class="card-title">Volume Switch Log</span>
-            <button class="sect-badge sb-amber btn-report" style="margin-left:auto" onclick="openModal('switchModal')">
-                &#9974;&#65039; Expand
+            <button type="button" class="btn-section-toggle hidden" id="btn-toggle-switch-log"
+                    onclick="toggleDetailCard('switch-log')" aria-expanded="false">
+                Details <span class="chevron" aria-hidden="true">&#9662;</span>
             </button>
         </div>
-        <div class="card-body scrollable-body">
-            <pre id="switch-log-content" class="report-pre"></pre>
+        <div class="card-body" id="switch-log-body">
+            <div id="switch-log-empty" class="empty-hint">No data available</div>
+            <div id="switch-log-detail" class="detail-collapse hidden">
+                <pre id="switch-log-content" class="report-pre"></pre>
+            </div>
         </div>
     </div>
 
@@ -210,17 +222,21 @@
         <div class="card-header">
             <span class="card-icon">&#128336;</span>
             <span class="card-title">Volume Switch History</span>
-            <button class="sect-badge sb-purple btn-report" style="margin-left:auto" onclick="openHistoryModal()">
-                &#9974;&#65039; Expand
+            <button type="button" class="btn-section-toggle hidden" id="btn-toggle-switch-history"
+                    onclick="toggleDetailCard('switch-history')" aria-expanded="false">
+                Details <span class="chevron" aria-hidden="true">&#9662;</span>
             </button>
         </div>
-        <div class="card-body scrollable-body">
-            <pre id="switch-history-content" class="report-pre"></pre>
+        <div class="card-body" id="switch-history-body">
+            <div id="switch-history-empty" class="empty-hint">No data available</div>
+            <div id="switch-history-detail" class="detail-collapse hidden">
+                <pre id="switch-history-content" class="report-pre"></pre>
+            </div>
         </div>
     </div>
 
     <!-- ===== ROW 5: Trend Chart ===== -->
-    <div class="card">
+    <div class="card" id="trend-card">
         <div class="card-header">
             <span class="card-icon">&#128200;</span>
             <span class="card-title">Drive Usage Trend</span>
@@ -228,7 +244,10 @@
         </div>
         <div class="card-body">
             <div id="trend-filters" class="trend-filter-bar"></div>
-            <svg id="usageTrendChart" class="trend-svg"></svg>
+            <div class="trend-chart-frame">
+                <div id="trend-volume-picker" class="trend-volume-picker"></div>
+                <svg id="usageTrendChart" class="trend-svg"></svg>
+            </div>
             <div id="usageLegend" class="trend-legend"></div>
             <div id="trendStatsTable" class="trend-stats-wrap"></div>
         </div>
@@ -236,7 +255,7 @@
 
 </div><!-- end .dashboard-main -->
 
-<!-- Switch Log Modal -->
+<!-- Switch Log Modal (kept for full-view of long logs) -->
 <div id="switchModal" class="modal-overlay hidden" onclick="closeModal('switchModal',event)">
     <div class="modal-box">
         <div class="modal-header">

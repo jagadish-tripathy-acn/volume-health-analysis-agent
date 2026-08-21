@@ -44,6 +44,7 @@ SYSTEM_PROMPT = (
     "Use ONLY the data given — never invent metrics, paths, or numbers. "
     "If something is missing, say so instead of guessing. "
     "Respond only via the requested structured schema, no extra text.\n\n"
+    "Be brief and scannable. Prefer short phrases. Do not write paragraphs.\n\n"
     "Metrics explanation:\n"
     "  Each volume name (e.g. DefaultVolume) maps to a directory path.\n"
     "  used_gb  = used space on the drive that directory lives on\n"
@@ -53,12 +54,13 @@ SYSTEM_PROMPT = (
     "  HEALTHY < 60%  |  MODERATE 60–89%  |  CRITICAL >= 90%\n\n"
     "Produce in a single response:\n"
     "1. overall_rating: HEALTHY | WATCH | WARNING | CRITICAL\n"
-    "2. active_tc_volume_risk: TC operational impact statement\n"
-    "3. anomalies: based on provided history analysis — RAPID_GROWTH, NEWLY_CRITICAL, "
-    "PERSISTENTLY_ELEVATED\n"
-    "4. recommendations: 3-6 concrete prioritized actions referencing drive names and percentages\n"
-    "5. executive_summary: STRICT LIMIT of 1-2 short sentences (max ~40 words). Plain-language "
-    "headline naming overall health and, if unhealthy, the single biggest issue only.\n"
+    "2. active_tc_volume_risk: ONE sentence, max ~20 words. Operational impact only.\n"
+    "3. anomalies: at most 3, from history — RAPID_GROWTH, NEWLY_CRITICAL, "
+    "PERSISTENTLY_ELEVATED. Each description max ~15 words.\n"
+    "4. recommendations: 2-4 actions. Title <= 6 words. Description = one short sentence "
+    "with drive name and percentage.\n"
+    "5. executive_summary: ONE sentence, max ~25 words. Plain language: overall health, "
+    "and if unhealthy the single biggest issue only.\n"
     "6. confidence: 0.0-1.0 based on completeness of provided data\n"
     "7. health_score: 0.0-100.0 or null if sample is too small\n"
 )
@@ -71,23 +73,23 @@ SYSTEM_PROMPT = (
 class Anomaly(BaseModel):
     drive: str
     anomaly_type: Literal["RAPID_GROWTH", "NEWLY_CRITICAL", "PERSISTENTLY_ELEVATED", "OTHER"]
-    description: str
+    description: str = Field(description="Max ~15 words.")
     severity: Literal["low", "medium", "high", "critical"] = "medium"
 
 
 class Recommendation(BaseModel):
-    title: str
-    description: str
+    title: str = Field(description="Max 6 words.")
+    description: str = Field(description="One short sentence with drive name and percent.")
     priority: Literal["low", "medium", "high", "critical"] = "medium"
 
 
 class VolumeAnalysisResult(BaseModel):
     """Everything the single Bedrock call produces, in one combined schema."""
     overall_rating: Literal["HEALTHY", "WATCH", "WARNING", "CRITICAL"]
-    active_tc_volume_risk: str
+    active_tc_volume_risk: str = Field(description="One sentence, max ~20 words.")
     anomalies: List[Anomaly] = Field(default_factory=list)
     recommendations: List[Recommendation] = Field(default_factory=list)
-    executive_summary: str = Field(description="1-2 sentences max, ~40 words.")
+    executive_summary: str = Field(description="One sentence, max ~25 words.")
     confidence: float = Field(ge=0.0, le=1.0)
     health_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
